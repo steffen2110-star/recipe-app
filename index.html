@@ -251,8 +251,9 @@ const DEFAULT_DAYS = { fridge: 7, freezer: 90, pantry: 30 };
 const MEALS = ["breakfast", "lunch", "dinner", "snack"];
 const STORAGE_OK = ["fridge", "freezer", "pantry"];
 const INV_ORDER = ["freezer", "fridge", "pantry"];
-const CATS = ["Baking", "Cooking", "Salad", "Soup"];
-const CAT_LABEL = { Baking: "🍰 Baking", Cooking: "🍳 Cooking", Salad: "🥗 Salad", Soup: "🍜 Soup" };
+// Recipe categories, in the order they appear as buttons
+const CATS = ["Dessert", "Baking", "Cooking", "Salad", "Soup"];
+const CAT_LABEL = { Dessert: "🍮 Dessert", Baking: "🍰 Baking", Cooking: "🍳 Cooking", Salad: "🥗 Salad", Soup: "🍜 Soup" };
 const DEFAULT_CAT = "Cooking";
 // Shared cuisine list for recipes and restaurants
 const CUISINES = ["Italian", "German", "French", "Spanish", "Greek", "Turkish", "Mediterranean", "Asian", "Japanese", "Chinese", "Thai", "Vietnamese", "Indian", "Mexican", "American", "Burgers", "Pizza", "Vegetarian", "Bakery & Café", "Other"];
@@ -383,7 +384,8 @@ let shopResult = null;
 // ---- Sync state ----
 let tokenClient = null, accessToken = null, tokenExpiry = 0, pendingToken = null;
 let driveFileId = localStorage.getItem(DRIVE_ID_KEY) || null;
-let syncBusy = false, syncQueued = false, localDirty = false, syncTimer = null;
+let syncBusy = false, localDirty = false, syncTimer = null;
+let lastSyncedJson = "";
 let pickerReady = false;
 
 // ---- Save (every save marks the data as changed and schedules a Drive sync) ----
@@ -736,13 +738,16 @@ function persistAll() {
 }
 
 // Combines two lists by id. The copy from the newer side wins; deleted ids are dropped.
+// The result is sorted by id, so the same data always produces the same file (no endless re-sync).
 function mergeLists(localArr, remoteArr, localNewer, deadIds) {
   const primary = localNewer ? localArr : remoteArr;
   const secondary = localNewer ? remoteArr : localArr;
   const m = new Map();
   for (const x of secondary) m.set(x.id, x);
   for (const x of primary) m.set(x.id, x);
-  return [...m.values()].filter(x => !deadIds.has(x.id));
+  return [...m.values()]
+    .filter(x => !deadIds.has(x.id))
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
 }
 
 // Merges the Drive copy into this device without losing anything from either side.
@@ -764,7 +769,7 @@ function mergeRemote(s) {
   if (!localNewer) {
     shop = s.shop || shop;
     swipe = s.swipe || swipe;
-    profile = { defaultServings: 4, allergens: [], showCalories: true, homeAddress: "", ...(s.profile || {}), ...(localNewer ? {} : {}) };
+    profile = { defaultServings: 4, allergens: [], showCalories: true, homeAddress: "", ...(s.profile || {}) };
   }
   // Remove plan entries and swipe choices that point to recipes or places that no longer exist.
   plan = plan.filter(e => e.recipeId ? recipes.some(r => r.id === e.recipeId) : places.some(p => p.id === e.placeId));
@@ -775,9 +780,10 @@ function mergeRemote(s) {
   localStorage.setItem(UPDATED_KEY, String(Math.max(localUpdated(), remoteUpdated)));
 }
 
+// One sync at a time. If a sync is already running, the new request is skipped (no re-queuing loop).
+// Uploads only when the content has changed, so the sync does not trigger itself.
 async function syncNow() {
-  if (!isConnected()) return;
-  if (syncBusy) { syncQueued = true; return; }
+  if (!isConnected() || syncBusy) return;
   syncBusy = true;
   setSyncStatus("Syncing…");
   try {
@@ -786,7 +792,13 @@ async function syncNow() {
     const remote = await downloadSnapshot();
     if (remote) mergeRemote(remote);
     const changedHere = before !== JSON.stringify([recipes, inventory, plan, places]);
-    await uploadSnapshot(snapshot());
+
+    const snap = snapshot();
+    const json = JSON.stringify(snap);
+    if (json !== lastSyncedJson) {
+      await uploadSnapshot(snap);
+      lastSyncedJson = json;
+    }
     localDirty = false;
     if (changedHere) render();
     setSyncStatus("✓ Synced with Google Drive at " + timeNow() + " · " + countsText());
@@ -794,7 +806,6 @@ async function syncNow() {
     setSyncStatus("Sync problem: " + e.message + ". Your data is still saved on this device.", true);
   } finally {
     syncBusy = false;
-    if (syncQueued) { syncQueued = false; syncNow(); }
   }
 }
 
@@ -1858,7 +1869,7 @@ function rateRecipe(id, i) {
   render();
 }
 
-// Category tabs, then recipes sorted from 5 stars down to unrated.
+// Category tabs (Dessert, Baking, Cooking, Salad, Soup), then recipes sorted from 5 stars down to unrated.
 function listView() {
   const shown = recipes
     .filter(r => catOf(r) === recipeCat)
@@ -2864,7 +2875,7 @@ const DE = {
   "Home": "Start", "Recipes": "Rezepte", "Restaurants": "Restaurants", "Playgrounds": "Spielplätze",
   "Inventory": "Vorrat", "Swipe": "Entdecken", "Plan": "Plan",
   "Freezer": "Gefrierfach", "Fridge": "Kühlschrank", "Pantry": "Vorratsschrank",
-  "🍰 Baking": "🍰 Backen", "🍳 Cooking": "🍳 Kochen", "🥗 Salad": "🥗 Salat", "🍜 Soup": "🍜 Suppe",
+  "🍮 Dessert": "🍮 Nachtisch", "🍰 Baking": "🍰 Backen", "🍳 Cooking": "🍳 Kochen", "🥗 Salad": "🥗 Salat", "🍜 Soup": "🍜 Suppe",
   "Category": "Kategorie", "Cuisine": "Küche", "— None —": "— Keine —",
   "Cooking time:": "Kochzeit:", "Any time": "Beliebig",
   "+ Add recipe": "+ Rezept", "Import file": "Datei importieren", "Paste text": "Text einfügen",
