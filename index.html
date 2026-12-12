@@ -380,6 +380,9 @@ let distanceBusy = false;
 let view = { name: "list", maxMinutes: 0 };
 let planDraft = { date: isoDate(new Date()), meal: "dinner", target: "", servings: "", from: isoDate(new Date()), to: addDays(6), manual: "" };
 let shopResult = null;
+// Restaurant swipe state
+let restTab = "list";
+let rSwipeMaxMin = 0;
 
 // ---- Sync state ----
 let tokenClient = null, accessToken = null, tokenExpiry = 0, pendingToken = null;
@@ -709,7 +712,7 @@ async function uploadSnapshot(snap) {
 }
 
 function snapshot() {
-  return { version: 7, updatedAt: localUpdated(), recipes, inventory, plan, places, shop, swipe, profile, tomb };
+  return { version: 8, updatedAt: localUpdated(), recipes, inventory, plan, places, shop, swipe, profile, tomb };
 }
 
 // Replaces everything on this device with the given copy (used by "Replace this device" and the shared kitchen).
@@ -775,6 +778,8 @@ function mergeRemote(s) {
   plan = plan.filter(e => e.recipeId ? recipes.some(r => r.id === e.recipeId) : places.some(p => p.id === e.placeId));
   swipe.liked = (swipe.liked || []).filter(id => recipes.some(r => r.id === id));
   swipe.passed = (swipe.passed || []).filter(id => recipes.some(r => r.id === id));
+  swipe.rLiked = (swipe.rLiked || []).filter(id => places.some(p => p.id === id));
+  swipe.rPassed = (swipe.rPassed || []).filter(id => places.some(p => p.id === id));
 
   persistAll();
   localStorage.setItem(UPDATED_KEY, String(Math.max(localUpdated(), remoteUpdated)));
@@ -1310,6 +1315,7 @@ function render() {
   else if (tabName === "restaurants" || tabName === "playgrounds") app.innerHTML = placesSection();
   else app.innerHTML = sectionNav() + recipeSection();
   if (tabName === "swipe") attachSwipe();
+  if (tabName === "restaurants" && restTab === "swipe") attachCardSwipe("rcard", likeRestaurant, passRestaurant, "rhint");
   if ((tabName === "restaurants" || tabName === "playgrounds") && pmode.mode !== "list") drawPlacePhotos();
 }
 
@@ -1524,7 +1530,17 @@ function placesSection() {
   const noHome = !profile.homeAddress
     ? `<p class="small">Set your home address in ⚙ Settings to see driving time from home.</p>`
     : "";
-  return note + noHome + (kind === "restaurant" ? restaurantsView() : playgroundsView());
+  if (kind === "restaurant") {
+    const tabs = `<div class="subnav">${[["list", "List"], ["swipe", "Swipe 💘"]].map(([t, l]) =>
+      `<button class="${restTab === t ? "active" : ""}" onclick="setRestTab('${t}')">${l}</button>`).join("")}</div>`;
+    return note + noHome + tabs + (restTab === "swipe" ? restaurantSwipeView() : restaurantsView());
+  }
+  return note + noHome + playgroundsView();
+}
+
+function setRestTab(t) {
+  restTab = t;
+  render();
 }
 
 function openPlaceForm(kind, id) {
@@ -1832,6 +1848,109 @@ function pickResult() {
     <button class="mini" onclick="openPlaceForm('${p.kind}','${p.id}')">Edit</button>
     <button class="mini" onclick="pickNow('${x.type}')">Pick another</button>`;
   return `<div class="card" style="margin-bottom:0">${cardWithPic((p.photos || [])[0], inner)}</div>`;
+}
+
+// ---- Restaurant swipe (Tinder style) ----
+// Liked and passed restaurant ids are stored in the existing swipe object, so they sync with everything else.
+function rsw() {
+  swipe.rLiked = swipe.rLiked || [];
+  swipe.rPassed = swipe.rPassed || [];
+  return swipe;
+}
+
+// Restaurants not yet swiped, within the chosen filters, closest first.
+function restaurantDeck() {
+  const s = rsw();
+  const seen = new Set([...s.rLiked, ...s.rPassed]);
+  return placesOf("restaurant")
+    .filter(p => !seen.has(p.id))
+    .filter(p => (p.rating || 0) >= placeMinStars)
+    .filter(p => !rSwipeMaxMin || (p.driveMin != null && p.driveMin <= rSwipeMaxMin))
+    .sort((a, b) => (a.driveMin ?? 99999) - (b.driveMin ?? 99999) || a.name.localeCompare(b.name));
+}
+
+function restaurantSwipeView() {
+  const s = rsw();
+  const deck = restaurantDeck();
+  const saved = placesOf("restaurant").filter(p => s.rLiked.includes(p.id));
+  const filters = `<div class="row">
+    <label>Max. driving time <select onchange="rSwipeMaxMin=+this.value;render()">${[[0, "Any"], [10, "10 min"], [15, "15 min"], [20, "20 min"], [30, "30 min"], [45, "45 min"], [60, "60 min"]].map(([v, l]) =>
+      `<option value="${v}" ${v === rSwipeMaxMin ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    <label>Min. stars <select onchange="placeMinStars=+this.value;render()">${[0, 1, 2, 3, 4, 5].map(n =>
+      `<option value="${n}" ${n === placeMinStars ? "selected" : ""}>${n ? n + "+ ★" : "All"}</option>`).join("")}</select></label>
+  </div>`;
+  let h = `<p class="small">Swipe right to save a restaurant, left to pass. Closest restaurants come first.</p>${filters}`;
+
+  if (!placesOf("restaurant").length) {
+    h += `<p>Add some restaurants first, then swipe through them here.</p>`;
+  } else if (!deck.length) {
+    h += `<p>No more restaurants match these filters.</p>
+      <button onclick="resetRestaurantSwipe()">Show all again</button>`;
+  } else {
+    const p = deck[0];
+    const photo = (p.photos || [])[0];
+    h += `<div class="row-btns swipe-btns">
+      <button class="btn-pass" onclick="passRestaurant()">✕ Pass</button>
+      <button class="btn-save" onclick="likeRestaurant()">♥ Save</button>
+    </div>
+    <div class="swipe-wrap">
+      <div id="rhint" class="hint"></div>
+      <div id="rcard" class="swipe-card">
+        ${photo ? `<img class="photo" src="${photo}" alt="">` : ""}
+        <div class="head"><b>${p.happyHour ? "🍸 " : ""}${esc(p.name)}</b>${starsInline(p.rating)}</div>
+        <div class="small">${p.cuisine ? esc(p.cuisine) + " · " : ""}${p.address ? "📍 " + esc(p.address) : ""}</div>
+        ${driveLine(p)}
+        ${p.happyHour ? `<div class="hh">🍸 ${esc(hhLine(p))}${p.hhDeal ? "<br>" + esc(p.hhDeal) : ""}</div>` : ""}
+        <div class="small">${visitCount(p) ? `Visited ${visitCount(p)}× · last ${fmtDate(lastVisit(p))}` : "Not visited yet"}</div>
+        ${p.notes ? `<div class="small">${esc(p.notes)}</div>` : ""}
+        ${navLink(p)}
+      </div>
+    </div>
+    <p class="small">${deck.length} left to see</p>`;
+  }
+
+  h += `<h3>Saved restaurants (${saved.length})</h3>`;
+  if (!saved.length) h += `<p class="small">No saved restaurants yet.</p>`;
+  for (const p of saved) {
+    const inner = `<div class="head"><b>${p.happyHour ? "🍸 " : ""}${esc(p.name)}</b>${starsInline(p.rating)}</div>
+      ${driveLine(p)}
+      <button class="mini" onclick="logVisit('${p.id}')">+ Visit</button>
+      <button class="mini" onclick="unsaveRestaurant('${p.id}')">Remove</button>`;
+    h += `<div class="card">${cardWithPic((p.photos || [])[0], inner)}</div>`;
+  }
+  if (s.rPassed.length) {
+    h += `<p class="small">${s.rPassed.length} passed · <button class="mini" onclick="resetRestaurantSwipe()">Show all again</button></p>`;
+  }
+  return h;
+}
+
+function likeRestaurant() {
+  const p = restaurantDeck()[0];
+  if (!p) return;
+  rsw().rLiked.push(p.id);
+  saveSwipe();
+  render();
+}
+
+function passRestaurant() {
+  const p = restaurantDeck()[0];
+  if (!p) return;
+  rsw().rPassed.push(p.id);
+  saveSwipe();
+  render();
+}
+
+function unsaveRestaurant(id) {
+  const s = rsw();
+  s.rLiked = s.rLiked.filter(x => x !== id);
+  saveSwipe();
+  render();
+}
+
+function resetRestaurantSwipe() {
+  rsw().rPassed = [];
+  saveSwipe();
+  render();
 }
 
 // ---- Recipes ----
@@ -2172,20 +2291,20 @@ function resetSwipe() {
   render();
 }
 
-// Shows a large SAVE or PASS label in the middle of the swipe area, depending on drag direction.
-function setHint(dx) {
-  const hint = document.getElementById("hint");
+// Shows a large SAVE or PASS label while dragging. Works for any card and hint element.
+function setHintFor(hintId, dx) {
+  const hint = document.getElementById(hintId);
   if (!hint) return;
   if (dx > 60) { hint.textContent = "♥ SAVE"; hint.className = "hint save"; }
   else if (dx < -60) { hint.textContent = "✕ PASS"; hint.className = "hint pass"; }
   else { hint.textContent = ""; hint.className = "hint"; }
 }
 
-function attachSwipe() {
-  const el = document.getElementById("card");
+// Drag-to-swipe for any card element.
+function attachCardSwipe(cardId, onLike, onPass, hintId) {
+  const el = document.getElementById(cardId);
   if (!el) return;
   let startX = null, dx = 0;
-
   el.addEventListener("pointerdown", e => {
     startX = e.clientX; dx = 0;
     el.style.transition = "none";
@@ -2194,22 +2313,26 @@ function attachSwipe() {
     if (startX === null) return;
     dx = e.clientX - startX;
     el.style.transform = `translateX(${dx}px) rotate(${dx / 25}deg)`;
-    setHint(dx);
+    setHintFor(hintId, dx);
   });
   const release = () => {
     if (startX === null) return;
     const d = dx;
     startX = null; dx = 0;
-    if (d > 100) flyOut(el, 1, () => swipeAction("like"));
-    else if (d < -100) flyOut(el, -1, () => swipeAction("pass"));
+    if (d > 100) flyOut(el, 1, onLike);
+    else if (d < -100) flyOut(el, -1, onPass);
     else {
       el.style.transition = "transform .2s";
       el.style.transform = "";
-      setHint(0);
+      setHintFor(hintId, 0);
     }
   };
   el.addEventListener("pointerup", release);
   el.addEventListener("pointercancel", release);
+}
+
+function attachSwipe() {
+  attachCardSwipe("card", () => swipeAction("like"), () => swipeAction("pass"), "hint");
 }
 
 function flyOut(el, dir, done) {
@@ -2950,7 +3073,10 @@ const DE = {
   "Import accepts PDF, DOCX or TXT. You review everything before it's saved.": "Import: PDF, DOCX oder TXT. Du prüfst alles, bevor es gespeichert wird.",
   "Recipes that contain these show a red warning. Warnings are based on ingredient names, so always read labels.":
     "Rezepte mit diesen Zutaten zeigen eine rote Warnung. Die Prüfung basiert auf Zutatennamen, bitte immer Etiketten lesen.",
-  "Manual entry": "Manuelle Eingabe"
+  "Manual entry": "Manuelle Eingabe",
+  "List": "Liste", "Swipe 💘": "Entdecken 💘", "Max. driving time ": "Max. Fahrzeit ",
+  "Saved restaurants": "Gemerkte Restaurants", "No saved restaurants yet.": "Noch keine gemerkten Restaurants.",
+  "Swipe right to save a restaurant, left to pass. Closest restaurants come first.": "Nach rechts wischen zum Merken, nach links zum Weitergehen. Nächste Restaurants zuerst."
 };
 
 const DE_PATTERNS = [
