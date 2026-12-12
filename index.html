@@ -87,6 +87,9 @@
   /* Recipe categories: light green, dark green when selected */
   .subnav button.cat { background: #DCF5E3; border-color: #8FD3A5; color: #14532D; }
   .subnav button.cat.active { background: var(--ok); border-color: var(--ok); color: #fff; }
+  /* Drink types: light orange, orange when selected */
+  .subnav button.subcat { background: #FFF1DE; border-color: #F1C27D; color: #7A4300; }
+  .subnav button.subcat.active { background: #E08A1E; border-color: #E08A1E; color: #fff; }
 
   /* Inventory storage tabs with their colours */
   .storage-nav { display: flex; gap: 6px; margin: 6px 0 10px; }
@@ -252,9 +255,12 @@ const MEALS = ["breakfast", "lunch", "dinner", "snack"];
 const STORAGE_OK = ["fridge", "freezer", "pantry"];
 const INV_ORDER = ["freezer", "fridge", "pantry"];
 // Recipe categories, in the order they appear as buttons
-const CATS = ["Dessert", "Baking", "Cooking", "Salad", "Soup"];
-const CAT_LABEL = { Dessert: "🍮 Dessert", Baking: "🍰 Baking", Cooking: "🍳 Cooking", Salad: "🥗 Salad", Soup: "🍜 Soup" };
+const CATS = ["Dessert", "Baking", "Cooking", "Salad", "Soup", "Drinks"];
+const CAT_LABEL = { Dessert: "🍮 Dessert", Baking: "🍰 Baking", Cooking: "🍳 Cooking", Salad: "🥗 Salad", Soup: "🍜 Soup", Drinks: "🥤 Drinks" };
 const DEFAULT_CAT = "Cooking";
+// Drink types, shown as a second row when the Drinks category is selected
+const DRINK_SUBS = ["Coffee", "Boba Tea", "Wine", "Cocktails"];
+const SUB_LABEL = { Coffee: "☕ Coffee", "Boba Tea": "🧋 Boba Tea", Wine: "🍷 Wine", Cocktails: "🍸 Cocktails" };
 // Shared cuisine list for recipes and restaurants
 const CUISINES = ["Italian", "German", "French", "Spanish", "Greek", "Turkish", "Mediterranean", "Asian", "Japanese", "Chinese", "Thai", "Vietnamese", "Indian", "Mexican", "American", "Burgers", "Pizza", "Vegetarian", "Bakery & Café", "Other"];
 const PLACE_ZONES = ["FREE", "Library", "Paid"];
@@ -369,6 +375,7 @@ let tomb = normTomb(JSON.parse(localStorage.getItem(TOMBKEY) || "null"));
 let tabName = "recipes";
 let invTab = "fridge";
 let recipeCat = DEFAULT_CAT;
+let recipeSub = DRINK_SUBS[0];
 let playZone = "FREE";
 let placeSort = "drive";
 let placeMinStars = 0;
@@ -449,6 +456,28 @@ function catOf(r) { return CATS.includes(r.category) ? r.category : DEFAULT_CAT;
 function normCat(v) {
   const f = CATS.find(c => c.toLowerCase() === String(v || "").trim().toLowerCase());
   return f || DEFAULT_CAT;
+}
+// Drink type of a recipe. Only meaningful for the Drinks category; others get an empty string.
+function subOf(r) {
+  if (catOf(r) !== "Drinks") return "";
+  return DRINK_SUBS.includes(r.subcategory) ? r.subcategory : DRINK_SUBS[0];
+}
+// Accepts any capitalisation from a CSV file; unknown values become Coffee.
+function normSub(v) {
+  const f = DRINK_SUBS.find(s => s.toLowerCase() === String(v || "").trim().toLowerCase());
+  return f || DRINK_SUBS[0];
+}
+// True when a recipe belongs to the category (and drink type, for Drinks) shown on the Home list.
+function inRecipeView(r) {
+  return catOf(r) === recipeCat && (recipeCat !== "Drinks" || subOf(r) === recipeSub);
+}
+// Category label with emoji, plus the drink type when the recipe is a drink.
+function catLabelFull(r) {
+  return CAT_LABEL[catOf(r)] + (catOf(r) === "Drinks" ? " · " + SUB_LABEL[subOf(r)] : "");
+}
+// Plain-text category for printed, shared and family pages.
+function catText(r) {
+  return catOf(r) + (catOf(r) === "Drinks" ? " · " + subOf(r) : "");
 }
 
 function parseQty(s) {
@@ -712,7 +741,7 @@ async function uploadSnapshot(snap) {
 }
 
 function snapshot() {
-  return { version: 8, updatedAt: localUpdated(), recipes, inventory, plan, places, shop, swipe, profile, tomb };
+  return { version: 9, updatedAt: localUpdated(), recipes, inventory, plan, places, shop, swipe, profile, tomb };
 }
 
 // Replaces everything on this device with the given copy (used by "Replace this device" and the shared kitchen).
@@ -932,7 +961,7 @@ function familyHtml() {
     const nut = n && !(n.kcal === 0 && n.missing === r.ingredients.length)
       ? `<p>Per serving: ${Math.round(n.kcal)} kcal · Protein ${round1(n.protein)} g · Fat ${round1(n.fat)} g · Carbohydrates ${round1(n.carbs)} g (estimate)</p>` : "";
     return `<h2>${esc(r.title)}</h2>
-    <p>${esc(catOf(r))}${r.cuisine ? " · " + esc(r.cuisine) : ""} · Serves ${r.servings} · Active ${r.activeMin} min · Total ${r.totalMin} min${r.rating ? " · Rating " + r.rating + "/5" : ""}</p>
+    <p>${esc(catText(r))}${r.cuisine ? " · " + esc(r.cuisine) : ""} · Serves ${r.servings} · Active ${r.activeMin} min · Total ${r.totalMin} min${r.rating ? " · Rating " + r.rating + "/5" : ""}</p>
     ${nut}
     <h3>Ingredients</h3><ul>${r.ingredients.map(i => `<li>${esc(i)}</li>`).join("")}</ul>
     <h3>Steps</h3><ol>${r.steps.map(s => `<li>${esc(tempText(s))}</li>`).join("")}</ol>`;
@@ -1155,7 +1184,7 @@ function recipeDocBody(r, f) {
   const srv = fmt(r.servings * f);
   const found = recipeAllergens(r).map(a => a.label);
   return `<h1>${esc(r.title)}</h1>
-    <p>${esc(catOf(r))}${r.cuisine ? " · " + esc(r.cuisine) : ""} · Serves ${srv} · Active ${r.activeMin} min · Total ${r.totalMin} min</p>
+    <p>${esc(catText(r))}${r.cuisine ? " · " + esc(r.cuisine) : ""} · Serves ${srv} · Active ${r.activeMin} min · Total ${r.totalMin} min</p>
     ${found.length ? `<p><b>Contains:</b> ${esc(found.join(", "))}</p>` : ""}
     <h2>Ingredients</h2>
     <ul>${r.ingredients.map(i => `<li>${esc(scaleLine(i, f))}</li>`).join("")}</ul>
@@ -1294,6 +1323,12 @@ function setInvTab(s) {
 }
 function setRecipeCat(c) {
   recipeCat = c;
+  tabName = "recipes";
+  view = { name: "list", maxMinutes: view.maxMinutes };
+  render();
+}
+function setRecipeSub(s) {
+  recipeSub = s;
   tabName = "recipes";
   view = { name: "list", maxMinutes: view.maxMinutes };
   render();
@@ -1811,7 +1846,7 @@ function pickNow(kind) {
   const maxMin = kind === "recipes" ? 0 : (pickState.maxMin || 0);
   let pool;
   if (kind === "recipes") {
-    pool = recipes.filter(r => catOf(r) === recipeCat && (r.rating || 0) >= minStars);
+    pool = recipes.filter(r => inRecipeView(r) && (r.rating || 0) >= minStars);
   } else {
     pool = placesOf(kind).filter(p =>
       (p.rating || 0) >= minStars &&
@@ -1835,7 +1870,7 @@ function pickResult() {
     const r = recipes.find(y => y.id === x.id);
     if (!r) return "";
     const inner = `<div class="head"><b>🎲 ${esc(r.title)}</b>${starsInline(r.rating)}</div>
-      <div class="small">${esc(CAT_LABEL[catOf(r)])}${r.cuisine ? " · " + esc(r.cuisine) : ""} · Active ${r.activeMin} min</div>
+      <div class="small">${esc(catLabelFull(r))}${r.cuisine ? " · " + esc(r.cuisine) : ""} · Active ${r.activeMin} min</div>
       <button class="mini" onclick="openRecipe('${r.id}')">Open</button>
       <button class="mini" onclick="pickNow('recipes')">Pick another</button>`;
     return `<div class="card" style="margin-bottom:0">${cardWithPic(r.photo, inner)}</div>`;
@@ -1988,15 +2023,19 @@ function rateRecipe(id, i) {
   render();
 }
 
-// Category tabs (Dessert, Baking, Cooking, Salad, Soup), then recipes sorted from 5 stars down to unrated.
+// Category tabs, then (for Drinks) drink-type tabs, then recipes sorted from 5 stars down to unrated.
 function listView() {
   const shown = recipes
-    .filter(r => catOf(r) === recipeCat)
+    .filter(r => inRecipeView(r))
     .filter(r => !view.maxMinutes || r.activeMin <= view.maxMinutes)
     .sort((a, b) => (b.rating || 0) - (a.rating || 0) || a.title.localeCompare(b.title));
   let h = `<div class="subnav">${CATS.map(c =>
-    `<button class="cat ${c === recipeCat ? "active" : ""}" onclick="setRecipeCat('${c}')">${CAT_LABEL[c]}</button>`).join("")}</div>
-  <div class="row-btns">
+    `<button class="cat ${c === recipeCat ? "active" : ""}" onclick="setRecipeCat('${c}')">${CAT_LABEL[c]}</button>`).join("")}</div>`;
+  if (recipeCat === "Drinks") {
+    h += `<div class="subnav">${DRINK_SUBS.map(s =>
+      `<button class="subcat ${s === recipeSub ? "active" : ""}" onclick="setRecipeSub('${s}')">${SUB_LABEL[s]}</button>`).join("")}</div>`;
+  }
+  h += `<div class="row-btns">
     <button class="mini" onclick="go('new')">+ Add recipe</button>
     <button class="mini" onclick="document.getElementById('fileInput').click()">Import file</button>
     <button class="mini" onclick="go('paste')">Paste text</button>
@@ -2011,7 +2050,10 @@ function listView() {
     <label>Cooking time: <select onchange="view.maxMinutes=+this.value;render()">
     ${[0, 15, 30, 60].map(v => `<option value="${v}" ${v === view.maxMinutes ? "selected" : ""}>${v ? "up to " + v + " min" : "Any time"}</option>`).join("")}
     </select></label>`;
-  if (!shown.length) h += `<p>No ${cap(recipeCat.toLowerCase())} recipes yet.</p>`;
+  if (!shown.length) {
+    const label = recipeCat === "Drinks" ? SUB_LABEL[recipeSub] : CAT_LABEL[recipeCat];
+    h += `<p>No ${label} recipes yet.</p>`;
+  }
   for (const r of shown) {
     const inner = `<div class="head"><b>${esc(r.title)}</b>${starsInline(r.rating)}</div>
       <div class="small">${r.cuisine ? esc(r.cuisine) + " · " : ""}Active ${r.activeMin} min · Total ${r.totalMin} min · Serves ${r.servings}</div>
@@ -2045,6 +2087,7 @@ function formView() {
   if (editing && !existing) return listView();
   const d = existing || view.prefill || { title: "", servings: profile.defaultServings, activeMin: "", totalMin: "", ingredients: [], steps: [] };
   const catNow = existing ? catOf(existing) : recipeCat;
+  const subNow = existing ? subOf(existing) : recipeSub;
   const banner = !editing && view.source
     ? `<div class="notice">Imported from <b>${esc(view.source)}</b>. ${d.noHeadings ? "No headings were found, so all lines are in Ingredients. Move the steps down by hand. " : ""}Check every field before saving.</div>`
     : "";
@@ -2063,7 +2106,10 @@ function formView() {
     <input type="file" id="camInput" accept="image/*" capture="environment" style="display:none" onchange="pickPhoto(this)">
     <input type="file" id="galInput" accept="image/*" style="display:none" onchange="pickPhoto(this)">
     <input id="t" placeholder="Title" value="${esc(d.title)}">
-    <label>Category <select id="cat">${CATS.map(c => `<option value="${c}" ${c === catNow ? "selected" : ""}>${CAT_LABEL[c]}</option>`).join("")}</select></label>
+    <label>Category <select id="cat" onchange="document.getElementById('subWrap').style.display=this.value==='Drinks'?'block':'none'">${CATS.map(c => `<option value="${c}" ${c === catNow ? "selected" : ""}>${CAT_LABEL[c]}</option>`).join("")}</select></label>
+    <div id="subWrap" style="display:${catNow === "Drinks" ? "block" : "none"}">
+      <label>Drink type <select id="sub">${DRINK_SUBS.map(s => `<option value="${s}" ${s === subNow ? "selected" : ""}>${SUB_LABEL[s]}</option>`).join("")}</select></label>
+    </div>
     <label>Cuisine ${cuisineSelect(d.cuisine, "cuisine")}</label>
     <label>Serves <input id="s" type="number" value="${d.servings}" min="1"></label>
     <label>Active minutes <input id="a" type="number" min="0" value="${d.activeMin}"></label>
@@ -2083,6 +2129,7 @@ function saveRecipe() {
   const data = {
     title,
     category: normCat(document.getElementById("cat").value),
+    subcategory: normSub(document.getElementById("sub").value),
     cuisine: document.getElementById("cuisine").value,
     servings: +document.getElementById("s").value || profile.defaultServings,
     activeMin: +document.getElementById("a").value || 0,
@@ -2102,6 +2149,7 @@ function saveRecipe() {
   recipes.push({ id: uid(), ...data, cookCount: 0, source: view.source || "Manual entry" });
   save();
   recipeCat = data.category;
+  if (recipeCat === "Drinks") recipeSub = data.subcategory;
   go("list");
 }
 
@@ -2116,7 +2164,7 @@ function showView(id) {
     ${r.photo ? `<img class="photo" src="${r.photo}" alt="">` : ""}
     ${allergenBadge(r)}
     ${hasAllergens ? `<div class="small">Based on ingredient names. Always read labels.</div>` : ""}
-    <div class="small">${esc(CAT_LABEL[catOf(r)])}${r.cuisine ? " · " + esc(r.cuisine) : ""} · Active ${r.activeMin} min · Total ${r.totalMin} min</div>
+    <div class="small">${esc(catLabelFull(r))}${r.cuisine ? " · " + esc(r.cuisine) : ""} · Active ${r.activeMin} min · Total ${r.totalMin} min</div>
     <div class="small">Cooked ${r.cookCount || 0}×</div>
     ${nutriBlock(r)}
     ${ratingBar(r)}
@@ -2238,7 +2286,7 @@ function swipeView() {
     <div id="card" class="swipe-card">
       ${r.photo ? `<img class="photo" src="${r.photo}" alt="">` : ""}
       <div class="head"><b>${esc(r.title)}</b>${starsInline(r.rating)}</div>
-      <div class="small">${esc(CAT_LABEL[catOf(r)])}${r.cuisine ? " · " + esc(r.cuisine) : ""} · Active ${r.activeMin} min · Total ${r.totalMin} min · Serves ${r.servings}</div>
+      <div class="small">${esc(catLabelFull(r))}${r.cuisine ? " · " + esc(r.cuisine) : ""} · Active ${r.activeMin} min · Total ${r.totalMin} min · Serves ${r.servings}</div>
       <div class="small">Cooked ${r.cookCount || 0}×</div>
       ${nutriLine(r)}
       ${allergenBadge(r)}
@@ -2538,6 +2586,7 @@ function bulkRecipeRows(rows) {
       data: {
         title,
         category: normCat(r.category),
+        subcategory: normSub(r.subcategory),
         cuisine: (r.cuisine || "").trim(),
         servings: +r.servings || profile.defaultServings,
         activeMin: +r.active_min || 0,
@@ -2571,6 +2620,7 @@ async function readBulk(input) {
       rows = data.map(x => kind === "recipes" ? {
         title: x.title,
         category: x.category,
+        subcategory: x.subcategory,
         cuisine: x.cuisine,
         servings: x.servings,
         active_min: x.activeMin ?? x.active_min,
@@ -2606,7 +2656,7 @@ function bulkView() {
     h += `<div class="card ${it.err.length ? "warn" : ""}">
       <b>${esc(title || "(no title)")}</b>
       ${kind === "recipes"
-        ? `<div class="small">${esc(d.category)}${d.cuisine ? " · " + esc(d.cuisine) : ""} · Serves ${d.servings} · ${d.ingredients.length} ingredients · ${d.steps.length} steps</div>`
+        ? `<div class="small">${esc(d.category)}${d.category === "Drinks" ? " · " + esc(d.subcategory) : ""}${d.cuisine ? " · " + esc(d.cuisine) : ""} · Serves ${d.servings} · ${d.ingredients.length} ingredients · ${d.steps.length} steps</div>`
         : `<div class="small">${d.expiry ? "Exp. " + esc(fmtDate(d.expiry)) : ""}${d.expirySource === "rule" ? " (estimate)" : ""}</div>`}
       ${it.err.length ? `<div class="alert">Row ${it.row}: ${esc(it.err.join("; "))}</div>` : ""}
     </div>`;
@@ -2638,7 +2688,7 @@ function cancelBulk() {
 // Downloads a CSV with the right column names and one example row.
 function downloadTemplate(kind) {
   const csv = kind === "recipes"
-    ? 'title,category,cuisine,servings,active_min,total_min,ingredients,steps\n"Pancakes",Baking,American,4,10,25,"1 cup flour|1 egg|1 cup milk","Mix everything|Cook 2 min per side"'
+    ? 'title,category,subcategory,cuisine,servings,active_min,total_min,ingredients,steps\n"Iced Latte",Drinks,Coffee,American,1,5,5,"1 shot espresso|150 ml milk|ice","Pour espresso over ice|Add cold milk"'
     : "name,qty,unit,storage,expiry,quality\nMilk,1,gallon,fridge,,best by\nRice,500,g,pantry,2027-06-01,best by";
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
@@ -2999,6 +3049,8 @@ const DE = {
   "Inventory": "Vorrat", "Swipe": "Entdecken", "Plan": "Plan",
   "Freezer": "Gefrierfach", "Fridge": "Kühlschrank", "Pantry": "Vorratsschrank",
   "🍮 Dessert": "🍮 Nachtisch", "🍰 Baking": "🍰 Backen", "🍳 Cooking": "🍳 Kochen", "🥗 Salad": "🥗 Salat", "🍜 Soup": "🍜 Suppe",
+  "🥤 Drinks": "🥤 Getränke", "☕ Coffee": "☕ Kaffee", "🧋 Boba Tea": "🧋 Bubble Tea", "🍷 Wine": "🍷 Wein", "🍸 Cocktails": "🍸 Cocktails",
+  "Drink type": "Getränkeart", "Drink type (only for Drinks)": "Getränkeart (nur für Getränke)",
   "Category": "Kategorie", "Cuisine": "Küche", "— None —": "— Keine —",
   "Cooking time:": "Kochzeit:", "Any time": "Beliebig",
   "+ Add recipe": "+ Rezept", "Import file": "Datei importieren", "Paste text": "Text einfügen",
