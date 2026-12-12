@@ -84,9 +84,17 @@
   .subnav { display: flex; gap: 6px; margin: 6px 0 10px; flex-wrap: wrap; }
   .subnav button { flex: 1; margin: 0; padding: 6px 8px; font-size: 14px; }
   .subnav button.active { background: var(--primary); border-color: var(--primary); color: #fff; }
-  /* Recipe categories: light green, dark green when selected */
-  .subnav button.cat { background: #DCF5E3; border-color: #8FD3A5; color: #14532D; }
-  .subnav button.cat.active { background: var(--ok); border-color: var(--ok); color: #fff; }
+
+  /* Recipe categories: one row of equal tiles. Emoji on top, small name below. Selected tile is green. */
+  .cat-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin: 6px 0 10px; }
+  .cat-row button.cat-tile {
+    margin: 0; padding: 6px 2px; border-radius: 12px; min-width: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    font-size: 11px; line-height: 1.1; white-space: nowrap; overflow: hidden;
+    background: #DCF5E3; border: 1px solid #8FD3A5; color: #14532D;
+  }
+  .cat-row button.cat-tile .em { font-size: 20px; line-height: 1.1; }
+  .cat-row button.cat-tile.active { background: var(--ok); border-color: var(--ok); color: #fff; }
   /* Drink types: light orange, orange when selected */
   .subnav button.subcat { background: #FFF1DE; border-color: #F1C27D; color: #7A4300; }
   .subnav button.subcat.active { background: #E08A1E; border-color: #E08A1E; color: #fff; }
@@ -254,7 +262,7 @@ const DEFAULT_DAYS = { fridge: 7, freezer: 90, pantry: 30 };
 const MEALS = ["breakfast", "lunch", "dinner", "snack"];
 const STORAGE_OK = ["fridge", "freezer", "pantry"];
 const INV_ORDER = ["freezer", "fridge", "pantry"];
-// Recipe categories, in the order they appear as buttons
+// Recipe categories, in the order they appear as tiles
 const CATS = ["Dessert", "Baking", "Cooking", "Salad", "Soup", "Drinks"];
 const CAT_LABEL = { Dessert: "🍮 Dessert", Baking: "🍰 Baking", Cooking: "🍳 Cooking", Salad: "🥗 Salad", Soup: "🍜 Soup", Drinks: "🥤 Drinks" };
 const DEFAULT_CAT = "Cooking";
@@ -741,7 +749,7 @@ async function uploadSnapshot(snap) {
 }
 
 function snapshot() {
-  return { version: 9, updatedAt: localUpdated(), recipes, inventory, plan, places, shop, swipe, profile, tomb };
+  return { version: 10, updatedAt: localUpdated(), recipes, inventory, plan, places, shop, swipe, profile, tomb };
 }
 
 // Replaces everything on this device with the given copy (used by "Replace this device" and the shared kitchen).
@@ -2023,14 +2031,24 @@ function rateRecipe(id, i) {
   render();
 }
 
-// Category tabs, then (for Drinks) drink-type tabs, then recipes sorted from 5 stars down to unrated.
+// Category tiles: all six in one row (Proposal A). Each tile shows the emoji large and the name small.
+function categoryTiles() {
+  return `<div class="cat-row">${CATS.map(c => {
+    const label = CAT_LABEL[c];
+    const sp = label.indexOf(" ");
+    const emoji = label.slice(0, sp);
+    const name = label.slice(sp + 1);
+    return `<button class="cat-tile ${c === recipeCat ? "active" : ""}" onclick="setRecipeCat('${c}')" title="${esc(name)}"><span class="em">${emoji}</span><span>${name}</span></button>`;
+  }).join("")}</div>`;
+}
+
+// Category tiles, then (for Drinks) drink-type tabs, then recipes sorted from 5 stars down to unrated.
 function listView() {
   const shown = recipes
     .filter(r => inRecipeView(r))
     .filter(r => !view.maxMinutes || r.activeMin <= view.maxMinutes)
     .sort((a, b) => (b.rating || 0) - (a.rating || 0) || a.title.localeCompare(b.title));
-  let h = `<div class="subnav">${CATS.map(c =>
-    `<button class="cat ${c === recipeCat ? "active" : ""}" onclick="setRecipeCat('${c}')">${CAT_LABEL[c]}</button>`).join("")}</div>`;
+  let h = categoryTiles();
   if (recipeCat === "Drinks") {
     h += `<div class="subnav">${DRINK_SUBS.map(s =>
       `<button class="subcat ${s === recipeSub ? "active" : ""}" onclick="setRecipeSub('${s}')">${SUB_LABEL[s]}</button>`).join("")}</div>`;
@@ -3048,6 +3066,7 @@ const DE = {
   "Home": "Start", "Recipes": "Rezepte", "Restaurants": "Restaurants", "Playgrounds": "Spielplätze",
   "Inventory": "Vorrat", "Swipe": "Entdecken", "Plan": "Plan",
   "Freezer": "Gefrierfach", "Fridge": "Kühlschrank", "Pantry": "Vorratsschrank",
+  "Dessert": "Nachtisch", "Baking": "Backen", "Cooking": "Kochen", "Salad": "Salat", "Soup": "Suppe", "Drinks": "Getränke",
   "🍮 Dessert": "🍮 Nachtisch", "🍰 Baking": "🍰 Backen", "🍳 Cooking": "🍳 Kochen", "🥗 Salad": "🥗 Salat", "🍜 Soup": "🍜 Suppe",
   "🥤 Drinks": "🥤 Getränke", "☕ Coffee": "☕ Kaffee", "🧋 Boba Tea": "🧋 Bubble Tea", "🍷 Wine": "🍷 Wein", "🍸 Cocktails": "🍸 Cocktails",
   "Drink type": "Getränkeart", "Drink type (only for Drinks)": "Getränkeart (nur für Getränke)",
